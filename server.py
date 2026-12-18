@@ -23,6 +23,10 @@ SCRIPT_FILE = HERE / "video-sync.user.js"
 # oda kodu -> {"clients": set[WebSocketResponse], "last": dict | None}
 rooms: dict[str, dict] = {}
 
+# Gönderilebilecek emojiler (script'teki REACTIONS listesiyle aynı olmalı)
+REACTIONS = {"😂", "❤️", "😡", "😮", "😭", "👍", "🔥", "💀"}
+REACT_LIMIT = 6  # bir cihaz saniyede en fazla bu kadar emoji gönderebilir
+
 
 def now_ms() -> int:
     return int(time.time() * 1000)
@@ -141,6 +145,7 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
     await ws.prepare(request)
     ws["room"] = None
     ws["name"] = "?"
+    ws["reacts"] = []
 
     try:
         async for msg in ws:
@@ -189,6 +194,23 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
                 for c in list(room["clients"]):
                     if c is not ws:
                         await send(c, out)
+
+            elif kind == "react":
+                room = rooms.get(ws["room"]) if ws["room"] else None
+                emoji = data.get("emoji")
+                if not room or emoji not in REACTIONS:
+                    continue
+                t = now_ms()
+                recent = [x for x in ws["reacts"] if t - x < 1000]
+                if len(recent) >= REACT_LIMIT:
+                    ws["reacts"] = recent
+                    continue
+                recent.append(t)
+                ws["reacts"] = recent
+                out = {"type": "react", "emoji": emoji, "from": ws["name"]}
+                # gönderen dahil herkese: herkes kendi ekranında da görsün
+                for c in list(room["clients"]):
+                    await send(c, out)
     finally:
         await leave(ws)
     return ws
