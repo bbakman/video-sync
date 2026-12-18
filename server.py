@@ -169,10 +169,25 @@ async def ws_handler(request: web.Request) -> web.WebSocketResponse:
                     continue
                 ws["room"] = code
                 ws["name"] = str(data.get("name") or "?").strip()[:32] or "?"
-                room = rooms.setdefault(code, {"clients": set(), "last": None})
+                room = rooms.setdefault(code, {"clients": set(), "last": None, "url": None})
                 room["clients"].add(ws)
-                await send(ws, {"type": "joined", "room": code, "last": room["last"]})
+                await send(ws, {"type": "joined", "room": code, "last": room["last"], "url": room["url"]})
                 await broadcast_peers(code)
+
+            elif kind == "nav":
+                # biri yeni bir sayfa açtı: odadaki herkes o sayfaya gitsin
+                room = rooms.get(ws["room"]) if ws["room"] else None
+                url = str(data.get("url") or "")
+                if not room or len(url) > 2048 or not url.startswith(("http://", "https://")):
+                    continue
+                if url == room["url"]:
+                    continue
+                room["url"] = url
+                room["last"] = None  # yeni sayfa, eski video konumu artık geçersiz
+                out = {"type": "nav", "url": url, "from": ws["name"]}
+                for c in list(room["clients"]):
+                    if c is not ws:
+                        await send(c, out)
 
             elif kind in ("state", "tick"):
                 room = rooms.get(ws["room"]) if ws["room"] else None
